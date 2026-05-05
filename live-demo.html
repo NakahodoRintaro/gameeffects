@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Live Coding Demo</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #0d1117;
+    color: #c9d1d9;
+    font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* Header bar */
+  .titlebar {
+    background: #161b22;
+    border-bottom: 1px solid #30363d;
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .dot { width: 12px; height: 12px; border-radius: 50%; }
+  .dot.red   { background: #ff5f57; }
+  .dot.yellow{ background: #febc2e; }
+  .dot.green { background: #28c840; }
+  .filename {
+    margin-left: 8px;
+    font-size: 13px;
+    color: #8b949e;
+    letter-spacing: 0.05em;
+  }
+  .status-badge {
+    margin-left: auto;
+    font-size: 11px;
+    padding: 3px 10px;
+    border-radius: 20px;
+    background: #0d419d22;
+    border: 1px solid #1f6feb;
+    color: #58a6ff;
+    letter-spacing: 0.08em;
+    transition: all 0.4s;
+  }
+  .status-badge.running {
+    background: #1a7f3722;
+    border-color: #3fb950;
+    color: #3fb950;
+    animation: pulse 1.5s infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+  }
+
+  /* Main layout */
+  .workspace {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    flex: 1;
+    overflow: hidden;
+    gap: 0;
+  }
+
+  /* Code panel */
+  .code-panel {
+    background: #0d1117;
+    border-right: 1px solid #30363d;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .panel-header {
+    background: #161b22;
+    padding: 8px 16px;
+    font-size: 11px;
+    color: #8b949e;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    border-bottom: 1px solid #21262d;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .panel-header .icon { font-size: 13px; }
+
+  .code-body {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }
+  .line-numbers {
+    padding: 20px 0;
+    min-width: 48px;
+    text-align: right;
+    padding-right: 16px;
+    color: #30363d;
+    font-size: 13px;
+    line-height: 1.7;
+    user-select: none;
+    border-right: 1px solid #21262d;
+    flex-shrink: 0;
+    transition: color 0.3s;
+  }
+  .code-content {
+    padding: 20px 24px;
+    font-size: 13.5px;
+    line-height: 1.7;
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: auto;
+    white-space: pre;
+  }
+
+  /* Cursor */
+  .cursor {
+    display: inline-block;
+    width: 2px;
+    height: 1.1em;
+    background: #58a6ff;
+    vertical-align: text-bottom;
+    animation: blink 1s step-end infinite;
+    box-shadow: 0 0 8px #58a6ff88;
+  }
+  @keyframes blink {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0; }
+  }
+
+  /* Output panel */
+  .output-panel {
+    background: #010409;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .terminal-body {
+    padding: 20px 24px;
+    font-size: 13px;
+    line-height: 1.8;
+    flex: 1;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .terminal-line {
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity 0.3s, transform 0.3s;
+  }
+  .terminal-line.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .prompt { color: #3fb950; }
+  .cmd    { color: #e6edf3; }
+  .out    { color: #8b949e; }
+  .success{ color: #3fb950; }
+  .error  { color: #f85149; }
+  .info   { color: #58a6ff; }
+  .highlight { color: #e3b341; }
+
+  /* Syntax colors */
+  .kw   { color: #ff7b72; }   /* keywords */
+  .fn   { color: #d2a8ff; }   /* functions */
+  .str  { color: #a5d6ff; }   /* strings */
+  .num  { color: #79c0ff; }   /* numbers */
+  .cmt  { color: #8b949e; font-style: italic; }   /* comments */
+  .cls  { color: #ffa657; }   /* classes */
+  .var  { color: #e6edf3; }   /* variables */
+  .op   { color: #ff7b72; }   /* operators */
+  .punc { color: #c9d1d9; }   /* punctuation */
+  .dec  { color: #79c0ff; }   /* decorator */
+  .bool { color: #79c0ff; }   /* boolean */
+
+  /* Progress bar */
+  .progress-bar {
+    height: 2px;
+    background: #21262d;
+    flex-shrink: 0;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #1f6feb, #58a6ff);
+    width: 0%;
+    transition: width 0.3s ease;
+    box-shadow: 0 0 8px #58a6ff66;
+  }
+
+  /* Glow effect on active typing */
+  .code-content.active {
+    text-shadow: 0 0 20px #58a6ff11;
+  }
+
+  /* Bottom status bar */
+  .statusbar {
+    background: #1f6feb;
+    padding: 3px 16px;
+    font-size: 11px;
+    color: #cae8ff;
+    display: flex;
+    gap: 20px;
+    flex-shrink: 0;
+  }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #30363d; border-radius: 3px; }
+
+  /* Controls overlay */
+  .controls {
+    position: fixed;
+    bottom: 32px;
+    right: 24px;
+    display: flex;
+    gap: 10px;
+    z-index: 100;
+  }
+  .btn {
+    background: #161b22;
+    border: 1px solid #30363d;
+    color: #8b949e;
+    padding: 8px 16px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+    letter-spacing: 0.05em;
+    transition: all 0.2s;
+  }
+  .btn:hover {
+    background: #21262d;
+    color: #c9d1d9;
+    border-color: #58a6ff;
+  }
+  .btn.primary {
+    background: #1f6feb;
+    border-color: #1f6feb;
+    color: #fff;
+  }
+  .btn.primary:hover {
+    background: #388bfd;
+  }
+</style>
+</head>
+<body>
+
+<div class="titlebar">
+  <div class="dot red"></div>
+  <div class="dot yellow"></div>
+  <div class="dot green"></div>
+  <span class="filename">✦ analysis.py</span>
+  <div class="status-badge" id="statusBadge">READY</div>
+</div>
+
+<div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+
+<div class="workspace">
+  <div class="code-panel">
+    <div class="panel-header">
+      <span class="icon">◈</span> EDITOR
+    </div>
+    <div class="code-body">
+      <div class="line-numbers" id="lineNumbers">1</div>
+      <div class="code-content active" id="codeContent"><span class="cursor"></span></div>
+    </div>
+  </div>
+
+  <div class="output-panel">
+    <div class="panel-header">
+      <span class="icon">▶</span> TERMINAL OUTPUT
+    </div>
+    <div class="terminal-body" id="terminalBody"></div>
+  </div>
+</div>
+
+<div class="statusbar">
+  <span id="statusLang">Python 3.11</span>
+  <span id="statusLines">Ln 1, Col 1</span>
+  <span>UTF-8</span>
+  <span id="statusTime"></span>
+</div>
+
+<div class="controls">
+  <button class="btn" onclick="resetDemo()">↺ Reset</button>
+  <button class="btn primary" onclick="startDemo()">▶ Run Demo</button>
+</div>
+
+<script>
+// ============================================================
+// CODE TO TYPE — edit this to customize the demo
+// ============================================================
+const CODE_LINES = [
+  { text: `import numpy as np`, tokens: [
+    {t:'kw',v:'import'},{t:'var',v:' numpy '},{t:'kw',v:'as'},{t:'var',v:' np'}
+  ]},
+  { text: `import pandas as pd`, tokens: [
+    {t:'kw',v:'import'},{t:'var',v:' pandas '},{t:'kw',v:'as'},{t:'var',v:' pd'}
+  ]},
+  { text: `from sklearn.model_selection import train_test_split`, tokens: [
+    {t:'kw',v:'from'},{t:'var',v:' sklearn.model_selection '},{t:'kw',v:'import'},{t:'var',v:' train_test_split'}
+  ]},
+  { text: `from sklearn.ensemble import RandomForestClassifier`, tokens: [
+    {t:'kw',v:'from'},{t:'var',v:' sklearn.ensemble '},{t:'kw',v:'import'},{t:'cls',v:' RandomForestClassifier'}
+  ]},
+  { text: ``, tokens: [] },
+  { text: `# データ読み込み`, tokens: [{t:'cmt',v:'# データ読み込み'}]},
+  { text: `df = pd.read_csv("dataset.csv")`, tokens: [
+    {t:'var',v:'df'},{t:'punc',v:' = '},{t:'var',v:'pd'},{t:'punc',v:'.'},{t:'fn',v:'read_csv'},{t:'punc',v:'('},{t:'str',v:'"dataset.csv"'},{t:'punc',v:')'}
+  ]},
+  { text: `print(f"Shape: {df.shape}")`, tokens: [
+    {t:'fn',v:'print'},{t:'punc',v:'('},{t:'str',v:'f"Shape: '},{t:'punc',v:'{'},{t:'var',v:'df'},{t:'punc',v:'.'},{t:'var',v:'shape'},{t:'punc',v:'}"'}
+  ]},
+  { text: ``, tokens: [] },
+  { text: `# 特徴量エンジニアリング`, tokens: [{t:'cmt',v:'# 特徴量エンジニアリング'}]},
+  { text: `X = df.drop("target", axis=1).values`, tokens: [
+    {t:'var',v:'X'},{t:'punc',v:' = '},{t:'var',v:'df'},{t:'punc',v:'.'},{t:'fn',v:'drop'},{t:'punc',v:'('},{t:'str',v:'"target"'},{t:'punc',v:', axis='},{t:'num',v:'1'},{t:'punc',v:').'},{t:'fn',v:'values'}
+  ]},
+  { text: `y = df["target"].values`, tokens: [
+    {t:'var',v:'y'},{t:'punc',v:' = '},{t:'var',v:'df'},{t:'punc',v:'['},{t:'str',v:'"target"'},{t:'punc',v:'].'},{t:'fn',v:'values'}
+  ]},
+  { text: `X_train, X_test, y_train, y_test = train_test_split(`, tokens: [
+    {t:'var',v:'X_train'},{t:'punc',v:', '},{t:'var',v:'X_test'},{t:'punc',v:', '},{t:'var',v:'y_train'},{t:'punc',v:', '},{t:'var',v:'y_test'},{t:'punc',v:' = '},{t:'fn',v:'train_test_split'},{t:'punc',v:'('}
+  ]},
+  { text: `    X, y, test_size=0.2, random_state=42`, tokens: [
+    {t:'var',v:'    X'},{t:'punc',v:', '},{t:'var',v:'y'},{t:'punc',v:', test_size='},{t:'num',v:'0.2'},{t:'punc',v:', random_state='},{t:'num',v:'42'}
+  ]},
+  { text: `)`, tokens: [{t:'punc',v:')'}]},
+  { text: ``, tokens: [] },
+  { text: `# モデル学習`, tokens: [{t:'cmt',v:'# モデル学習'}]},
+  { text: `model = RandomForestClassifier(n_estimators=100, max_depth=5)`, tokens: [
+    {t:'var',v:'model'},{t:'punc',v:' = '},{t:'cls',v:'RandomForestClassifier'},{t:'punc',v:'(n_estimators='},{t:'num',v:'100'},{t:'punc',v:', max_depth='},{t:'num',v:'5'},{t:'punc',v:')'}
+  ]},
+  { text: `model.fit(X_train, y_train)`, tokens: [
+    {t:'var',v:'model'},{t:'punc',v:'.'},{t:'fn',v:'fit'},{t:'punc',v:'('},{t:'var',v:'X_train'},{t:'punc',v:', '},{t:'var',v:'y_train'},{t:'punc',v:')'}
+  ]},
+  { text: ``, tokens: [] },
+  { text: `# 評価`, tokens: [{t:'cmt',v:'# 評価'}]},
+  { text: `accuracy = model.score(X_test, y_test)`, tokens: [
+    {t:'var',v:'accuracy'},{t:'punc',v:' = '},{t:'var',v:'model'},{t:'punc',v:'.'},{t:'fn',v:'score'},{t:'punc',v:'('},{t:'var',v:'X_test'},{t:'punc',v:', '},{t:'var',v:'y_test'},{t:'punc',v:')'}
+  ]},
+  { text: `print(f"Accuracy: {accuracy:.4f}")`, tokens: [
+    {t:'fn',v:'print'},{t:'punc',v:'('},{t:'str',v:'f"Accuracy: '},{t:'punc',v:'{'},{t:'var',v:'accuracy'},{t:'punc',v:':.4f}"'}
+  ]},
+  { text: `print(f"Features: {X.shape[1]}")`, tokens: [
+    {t:'fn',v:'print'},{t:'punc',v:'('},{t:'str',v:'f"Features: '},{t:'punc',v:'{'},{t:'var',v:'X'},{t:'punc',v:'.'},{t:'fn',v:'shape'},{t:'punc',v:'['},{t:'num',v:'1'},{t:'punc',v:']}"'}
+  ]},
+];
+
+// Terminal output sequence (with delays in ms)
+const TERMINAL_SEQUENCE = [
+  { delay: 0,    cls: 'prompt cmd',   text: '$ python analysis.py' },
+  { delay: 800,  cls: 'out',          text: 'Loading dataset...' },
+  { delay: 1400, cls: 'info',         text: 'Shape: (12847, 23)' },
+  { delay: 2000, cls: 'out',          text: 'Splitting data  →  train: 10277 / test: 2570' },
+  { delay: 2800, cls: 'out',          text: 'Training RandomForestClassifier...' },
+  { delay: 3600, cls: 'out',          text: '  [■■■■■■■■■■■■■■■■■■■■] 100 trees' },
+  { delay: 4600, cls: 'success',      text: '✓ Training complete (2.3s)' },
+  { delay: 5200, cls: 'highlight',    text: '' },
+  { delay: 5200, cls: 'highlight',    text: '━━━━━━━━━━━━━━━━━━━━━━━━━━' },
+  { delay: 5400, cls: 'highlight',    text: '  Accuracy : 0.9438' },
+  { delay: 5700, cls: 'info',         text: '  Features : 22' },
+  { delay: 6000, cls: 'info',         text: '  Estimators: 100' },
+  { delay: 6300, cls: 'highlight',    text: '━━━━━━━━━━━━━━━━━━━━━━━━━━' },
+  { delay: 6800, cls: 'success',      text: '' },
+  { delay: 6800, cls: 'success',      text: '✓ Done.' },
+];
+
+// ============================================================
+// Engine
+// ============================================================
+let typingTimer = null;
+let outputTimers = [];
+let running = false;
+
+const codeEl      = document.getElementById('codeContent');
+const lineNumEl   = document.getElementById('lineNumbers');
+const terminalEl  = document.getElementById('terminalBody');
+const progressEl  = document.getElementById('progressFill');
+const badgeEl     = document.getElementById('statusBadge');
+const statusLn    = document.getElementById('statusLines');
+
+// Update clock
+function updateClock() {
+  document.getElementById('statusTime').textContent = new Date().toLocaleTimeString('ja-JP');
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+function renderTokens(tokens) {
+  if (!tokens || tokens.length === 0) return '';
+  return tokens.map(t => `<span class="${t.t}">${escapeHtml(t.v)}</span>`).join('');
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function buildLineNumbers(count) {
+  return Array.from({length: count}, (_, i) => i + 1).join('\n');
+}
+
+function startDemo() {
+  if (running) return;
+  running = true;
+  resetDemo(false);
+
+  badgeEl.textContent = 'TYPING...';
+  badgeEl.classList.remove('running');
+
+  const totalChars = CODE_LINES.reduce((s, l) => s + l.text.length + 1, 0);
+  let charCount = 0;
+  let lineIndex = 0;
+  let charIndex = 0;
+
+  // Rendered HTML lines built so far
+  const renderedLines = [];
+
+  function typeNextChar() {
+    if (lineIndex >= CODE_LINES.length) {
+      // Done typing — run terminal
+      showCursorAtEnd();
+      badgeEl.textContent = 'RUNNING';
+      badgeEl.classList.add('running');
+      runTerminal();
+      return;
+    }
+
+    const line = CODE_LINES[lineIndex];
+
+    if (charIndex < line.text.length) {
+      charIndex++;
+      charCount++;
+      const partial = line.text.slice(0, charIndex);
+
+      // Re-render current line using token spans up to charIndex
+      const curLineHtml = getPartialTokenHtml(line.tokens, charIndex);
+      const displayLines = [...renderedLines, curLineHtml];
+      codeEl.innerHTML = displayLines.join('\n') + '\n<span class="cursor"></span>';
+
+      lineNumEl.textContent = buildLineNumbers(lineIndex + 1);
+      statusLn.textContent = `Ln ${lineIndex + 1}, Col ${charIndex + 1}`;
+      progressEl.style.width = (charCount / totalChars * 70) + '%';
+
+      // Scroll to bottom
+      codeEl.scrollTop = codeEl.scrollHeight;
+
+      const delay = getDelay(line.text[charIndex - 1], partial);
+      typingTimer = setTimeout(typeNextChar, delay);
+    } else {
+      // Line complete
+      renderedLines.push(getPartialTokenHtml(line.tokens, line.text.length));
+      lineIndex++;
+      charIndex = 0;
+      charCount++;
+      typingTimer = setTimeout(typeNextChar, line.text.length === 0 ? 80 : 60);
+    }
+  }
+
+  typeNextChar();
+}
+
+function getPartialTokenHtml(tokens, upTo) {
+  if (!tokens || tokens.length === 0) return '';
+  let out = '';
+  let pos = 0;
+  for (const tok of tokens) {
+    if (pos >= upTo) break;
+    const end = pos + tok.v.length;
+    const slice = tok.v.slice(0, upTo - pos);
+    out += `<span class="${tok.t}">${escapeHtml(slice)}</span>`;
+    pos = end;
+  }
+  return out;
+}
+
+function showCursorAtEnd() {
+  const allLines = CODE_LINES.map(l => getPartialTokenHtml(l.tokens, l.text.length));
+  codeEl.innerHTML = allLines.join('\n') + '\n<span class="cursor"></span>';
+  lineNumEl.textContent = buildLineNumbers(CODE_LINES.length);
+  progressEl.style.width = '70%';
+}
+
+function getDelay(char, context) {
+  if ('\n' === char) return 80;
+  if (char === '(' || char === ')' || char === ':') return 40;
+  if (char === ' ') return 25;
+  return Math.random() * 40 + 28;
+}
+
+function runTerminal() {
+  TERMINAL_SEQUENCE.forEach(item => {
+    const t = setTimeout(() => {
+      const div = document.createElement('div');
+      div.className = 'terminal-line';
+      div.innerHTML = `<span class="${item.cls}">${escapeHtml(item.text)}</span>`;
+      terminalEl.appendChild(div);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => div.classList.add('show'));
+      });
+      terminalEl.scrollTop = terminalEl.scrollHeight;
+
+      const totalTime = TERMINAL_SEQUENCE[TERMINAL_SEQUENCE.length - 1].delay + 800;
+      const pct = 70 + (item.delay / totalTime) * 30;
+      progressEl.style.width = Math.min(pct, 100) + '%';
+
+      if (item === TERMINAL_SEQUENCE[TERMINAL_SEQUENCE.length - 1]) {
+        setTimeout(() => {
+          badgeEl.textContent = 'DONE';
+          badgeEl.classList.remove('running');
+          progressEl.style.width = '100%';
+          running = false;
+        }, 400);
+      }
+    }, item.delay);
+    outputTimers.push(t);
+  });
+}
+
+function resetDemo(clearState = true) {
+  if (typingTimer) clearTimeout(typingTimer);
+  outputTimers.forEach(t => clearTimeout(t));
+  outputTimers = [];
+
+  if (clearState) {
+    running = false;
+    codeEl.innerHTML = '<span class="cursor"></span>';
+    lineNumEl.textContent = '1';
+    terminalEl.innerHTML = '';
+    progressEl.style.width = '0%';
+    badgeEl.textContent = 'READY';
+    badgeEl.classList.remove('running');
+    statusLn.textContent = 'Ln 1, Col 1';
+  }
+}
+
+// Auto-start option — uncomment to play on page load
+// window.addEventListener('load', () => setTimeout(startDemo, 800));
+</script>
+</body>
+</html>

@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>CHAR VISUAL</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { width:100%; height:100%; overflow:hidden; background:#000; }
+canvas { position:fixed; top:0; left:0; display:block; }
+
+#splash {
+  position:fixed; inset:0; background:#07000f;
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:28px; z-index:99; transition:opacity 0.9s;
+}
+#splash.fade { opacity:0; pointer-events:none; }
+
+.logo { font:200 72px/1 'Hiragino Mincho ProN','Yu Mincho',serif; color:#c8a0ff; letter-spacing:0.1em; }
+.tagline { font:11px/1 monospace; letter-spacing:0.4em; color:#3a2050; text-transform:uppercase; }
+
+/* Drag zone */
+#dropzone {
+  width:320px; height:160px; border:1px dashed #3a2050;
+  border-radius:4px; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:10px;
+  cursor:pointer; transition:border-color 0.2s, background 0.2s;
+  background: rgba(200,160,255,0.03);
+}
+#dropzone:hover, #dropzone.over { border-color:#c8a0ff; background:rgba(200,160,255,0.06); }
+#dropzone .dz-icon  { font-size:32px; opacity:0.4; }
+#dropzone .dz-label { font:11px/1 monospace; color:#6a4080; letter-spacing:0.15em; text-transform:uppercase; }
+#dropzone .dz-sub   { font:10px/1 monospace; color:#3a2050; }
+
+.btn-row { display:flex; gap:10px; }
+.btn { padding:12px 28px; border-radius:2px; font:600 11px/1 monospace; letter-spacing:0.12em; cursor:pointer; border:none; text-transform:uppercase; transition:all 0.2s; }
+.btn-a { background:#c8a0ff; color:#1a0030; }
+.btn-a:hover { background:#ddbfff; }
+.btn-b { background:transparent; color:#664488; border:1px solid #442266; }
+.btn-b:hover { color:#c8a0ff; border-color:#8855aa; }
+.hints { font:11px/2 monospace; color:#3a2050; text-align:center; letter-spacing:0.06em; }
+
+/* Drag-over overlay */
+#dragover {
+  position:fixed; inset:0; background:rgba(200,160,255,0.07);
+  border:3px dashed rgba(200,160,255,0.4);
+  display:none; align-items:center; justify-content:center;
+  z-index:200; font:300 32px/1 'Hiragino Mincho ProN',serif;
+  color:rgba(200,160,255,0.7); letter-spacing:0.2em;
+  pointer-events:none;
+}
+#dragover.show { display:flex; }
+
+/* HUD */
+#hud {
+  position:fixed; bottom:20px; right:20px;
+  font:10px/2.2 monospace; color:rgba(200,160,255,0.2);
+  text-align:right; pointer-events:none; z-index:50;
+  transition:opacity 0.4s;
+}
+#hud.hidden { opacity:0; }
+
+/* Controls bar */
+#ctrlbar {
+  position:fixed; bottom:20px; left:20px;
+  display:flex; align-items:center; gap:14px; z-index:50;
+  opacity:0.3; transition:opacity 0.2s;
+  font:10px/1 monospace; color:rgba(200,160,255,0.6); letter-spacing:0.1em;
+}
+#ctrlbar:hover { opacity:1; }
+#vol { -webkit-appearance:none; appearance:none; width:80px; height:2px; background:rgba(200,160,255,0.2); border-radius:2px; outline:none; cursor:pointer; }
+#vol::-webkit-slider-thumb { -webkit-appearance:none; width:11px; height:11px; border-radius:50%; background:#c8a0ff; cursor:pointer; }
+#vol::-moz-range-thumb { width:11px; height:11px; border-radius:50%; background:#c8a0ff; cursor:pointer; border:none; }
+
+/* Image reload button (visible after image loaded) */
+#reload-img {
+  position:fixed; top:18px; right:20px; z-index:50;
+  font:10px/1 monospace; letter-spacing:0.1em; cursor:pointer;
+  color:rgba(200,160,255,0.25); background:none; border:none;
+  transition:color 0.2s; text-transform:uppercase; padding:0;
+}
+#reload-img:hover { color:rgba(200,160,255,0.7); }
+
+#fileImg  { display:none; }
+#fileAudio{ display:none; }
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+<div id="dragover">画像をドロップ</div>
+
+<div id="splash">
+  <div class="logo">キャラ</div>
+  <div class="tagline">Character Audio Visual</div>
+
+  <div id="dropzone" onclick="document.getElementById('fileImg').click()">
+    <div class="dz-icon">🖼</div>
+    <div class="dz-label">画像をドロップ / クリックで選択</div>
+    <div class="dz-sub">PNG · JPG · GIF · WebP</div>
+  </div>
+
+  <div class="btn-row">
+    <button class="btn btn-a" onclick="startMic()">▸ MIC INPUT</button>
+    <button class="btn btn-b" onclick="document.getElementById('fileAudio').click()">AUDIO FILE</button>
+  </div>
+
+  <div class="hints">
+    [F] フルスクリーン &nbsp; [H] HUD &nbsp; [↑↓] 音量<br>
+    画像とオーディオ両方セットすると演出開始
+  </div>
+</div>
+
+<input type="file" id="fileImg"   accept="image/*">
+<input type="file" id="fileAudio" accept="audio/*">
+
+<button id="reload-img" onclick="document.getElementById('fileImg').click()">画像を変更</button>
+
+<div id="hud">
+  [F] FULL<br>[H] HUD<br>[↑↓] VOL<br>CLICK BURST
+</div>
+
+<div id="ctrlbar">
+  <span>VOL</span>
+  <input type="range" id="vol" min="0" max="2" step="0.01" value="1">
+  <span id="vol-val">100%</span>
+</div>
+
+<script>
+// ─────────────────────────────────────────────
+// CANVAS
+// ─────────────────────────────────────────────
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+let W, H, cx, cy;
+function resize() {
+  W = canvas.width  = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+  cx = W/2; cy = H/2;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ─────────────────────────────────────────────
+// AUDIO
+// ─────────────────────────────────────────────
+let audioCtx, analyser, gainNode;
+let freqData = new Uint8Array(1024), timeData = new Uint8Array(1024);
+
+function initAudio(src, toDest=false) {
+  gainNode = audioCtx.createGain();
+  gainNode.gain.value = parseFloat(document.getElementById('vol').value);
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 2048;
+  analyser.smoothingTimeConstant = 0.82;
+  src.connect(gainNode); gainNode.connect(analyser);
+  if (toDest) gainNode.connect(audioCtx.destination);
+  freqData = new Uint8Array(analyser.frequencyBinCount);
+  timeData = new Uint8Array(analyser.frequencyBinCount);
+}
+
+async function startMic() {
+  try {
+    audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+    initAudio(audioCtx.createMediaStreamSource(
+      await navigator.mediaDevices.getUserMedia({audio:true})
+    ));
+    maybeStart();
+  } catch(e) { alert('マイクアクセスを許可してください\n'+e.message); }
+}
+
+document.getElementById('fileAudio').addEventListener('change', async e => {
+  const file = e.target.files[0]; if (!file) return;
+  audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+  const s = audioCtx.createBufferSource();
+  s.buffer = await audioCtx.decodeAudioData(await file.arrayBuffer());
+  s.loop = true; initAudio(s, true); s.start();
+  maybeStart();
+});
+
+// ─────────────────────────────────────────────
+// ANALYSIS + KICK
+// ─────────────────────────────────────────────
+let bass=0, mid=0, high=0, energy=0, sBass=0, sEnergy=0, sMid=0;
+let kickRaw=0, prevKickRaw=0, kickOnset=0, kickEnergy=0;
+let kickDetected=false, kickCool=0;
+const kickOnsetHistory = new Array(60).fill(0);
+
+function avgBand(a, s, e) { let x=0; for(let i=s;i<e;i++) x+=a[i]; return x/((e-s)*255); }
+
+function analyze() {
+  if (!analyser) return;
+  analyser.getByteFrequencyData(freqData);
+  analyser.getByteTimeDomainData(timeData);
+  bass=avgBand(freqData,1,6); mid=avgBand(freqData,6,70); high=avgBand(freqData,70,350);
+  energy=bass*0.55+mid*0.3+high*0.15;
+  sBass  +=(bass  -sBass  )*0.18;
+  sEnergy+=(energy-sEnergy)*0.14;
+  sMid   +=(mid   -sMid   )*0.12;
+  kickRaw=avgBand(freqData,2,7); kickEnergy=kickRaw;
+  kickOnset=Math.max(0,kickRaw-prevKickRaw); prevKickRaw=kickRaw;
+  kickOnsetHistory.push(kickOnset); kickOnsetHistory.shift();
+  const avgO=kickOnsetHistory.reduce((a,b)=>a+b)/kickOnsetHistory.length;
+  kickDetected=false;
+  if (kickCool<=0&&kickOnset>Math.max(avgO*2.2,0.03)&&kickRaw>0.10){kickDetected=true;kickCool=8;}
+  if (kickCool>0) kickCool--;
+}
+
+// ─────────────────────────────────────────────
+// IMAGE LOADING
+// ─────────────────────────────────────────────
+let img = null, charW=0, charH=0;
+const BASE_SCALE = 0.72;  // fraction of screen height
+
+function loadImage(file) {
+  const url = URL.createObjectURL(file);
+  const i = new Image();
+  i.onload = () => {
+    img = i;
+    const maxH = H * BASE_SCALE;
+    const maxW = W * 0.45;
+    const s = Math.min(maxW/i.naturalWidth, maxH/i.naturalHeight);
+    charW = i.naturalWidth  * s;
+    charH = i.naturalHeight * s;
+    URL.revokeObjectURL(url);
+    maybeStart();
+  };
+  i.src = url;
+}
+
+document.getElementById('fileImg').addEventListener('change', e => {
+  if (e.target.files[0]) loadImage(e.target.files[0]);
+});
+
+// Drag & drop
+const dropzone = document.getElementById('dropzone');
+const dragover  = document.getElementById('dragover');
+
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('over'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('over'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault(); dropzone.classList.remove('over');
+  const file = e.dataTransfer.files[0];
+  if (file && file.type.startsWith('image/')) loadImage(file);
+});
+
+// Global drag & drop (after splash)
+document.addEventListener('dragover', e => { e.preventDefault(); if(img) dragover.classList.add('show'); });
+document.addEventListener('dragleave', e => { if(!e.relatedTarget) dragover.classList.remove('show'); });
+document.addEventListener('drop', e => {
+  e.preventDefault(); dragover.classList.remove('show');
+  const file = e.dataTransfer.files[0];
+  if (file && file.type.startsWith('image/')) loadImage(file);
+});
+
+// ─────────────────────────────────────────────
+// SPRING PHYSICS
+// ─────────────────────────────────────────────
+let charY=0, charVY=0;          // vertical bounce (neg = up)
+let charRot=0, charRotVel=0;    // tilt rotation (degrees)
+let charX=0, charVX=0;          // horizontal drift
+let charPulse=1;                 // overall scale pulse
+let auraHue=270;                 // glow color
+
+function updatePhysics() {
+  if (kickDetected) {
+    charVY  = -(12 + kickEnergy * 22);           // upward kick
+    charRotVel += (Math.random()-0.5) * kickEnergy * 5; // spin on kick
+  }
+
+  // vertical spring
+  charVY += -charY * 0.10 - charVY * 0.20;
+  charY  += charVY;
+  charY   = Math.max(charY, -H*0.35);  // ceiling
+
+  // horizontal drift from bass
+  charVX += sBass * (Math.random()-0.5) * 0.8;
+  charVX += -charX * 0.04 - charVX * 0.18;
+  charX  += charVX;
+
+  // rotation spring
+  charRotVel += sBass * (Math.random()-0.5) * 0.5;
+  charRotVel += -charRot * 0.045 - charRotVel * 0.15;
+  charRot    += charRotVel;
+
+  // scale pulse
+  const targetPulse = 1 + sEnergy*0.07 + sBass*0.05;
+  charPulse += (targetPulse - charPulse) * 0.12;
+
+  // aura hue shifts with high freq
+  auraHue = (auraHue + high*2.5) % 360;
+}
+
+// Squash & stretch derived from velocity
+function getSquash() {
+  const stretch = 1 - charVY * 0.012;
+  const sy = Math.max(0.65, Math.min(1.45, stretch));
+  const sx = 1 / Math.max(0.75, sy);    // area preservation
+  return { sx, sy };
+}
+
+// ─────────────────────────────────────────────
+// SPARKS (kick effect)
+// ─────────────────────────────────────────────
+const SPARKS = Array.from({length:200}, ()=>({active:false}));
+
+function spawnSparks(ox, oy, n, spd) {
+  for(let i=0;i<n;i++){
+    const s = SPARKS.find(s=>!s.active);
+    if (!s) return;
+    const a=Math.random()*Math.PI*2;
+    const v=(Math.random()*0.5+0.5)*spd;
+    s.active=true; s.x=ox; s.y=oy;
+    s.vx=Math.cos(a)*v; s.vy=Math.sin(a)*v - spd*0.4;
+    s.life=1; s.decay=Math.random()*0.025+0.02;
+    s.hue=auraHue+Math.random()*40-20;
+    s.size=Math.random()*3+1;
+  }
+}
+
+function updateDrawSparks() {
+  ctx.save();
+  ctx.globalCompositeOperation='lighter';
+  for (const s of SPARKS){
+    if (!s.active) continue;
+    s.x+=s.vx; s.y+=s.vy; s.vy+=0.4; s.vx*=0.96; s.vy*=0.96;
+    s.life-=s.decay;
+    if (s.life<=0){s.active=false;continue;}
+    ctx.beginPath();
+    ctx.arc(s.x,s.y,s.size*s.life,0,Math.PI*2);
+    ctx.fillStyle=`hsla(${s.hue},100%,75%,${s.life})`;
+    ctx.shadowColor=`hsla(${s.hue},100%,70%)`;
+    ctx.shadowBlur=s.size*6;
+    ctx.fill();
+  }
+  ctx.shadowBlur=0;
+  ctx.restore();
+}
+
+// ─────────────────────────────────────────────
+// BACKGROUND
+// ─────────────────────────────────────────────
+let bgFlash=0, t=0;
+
+function drawBackground() {
+  // Base: deep dark with subtle color pulse
+  const col1 = `hsl(${auraHue+180},30%,${2+sEnergy*3}%)`;
+  const col2 = `hsl(${auraHue},40%,${4+sBass*6}%)`;
+  const gr = ctx.createLinearGradient(0,0,0,H);
+  gr.addColorStop(0, col1);
+  gr.addColorStop(1, col2);
+  ctx.fillStyle=gr; ctx.fillRect(0,0,W,H);
+
+  // Radial glow around center based on energy
+  if (sEnergy>0.1){
+    const rg=ctx.createRadialGradient(cx,cy*1.1,0,cx,cy*1.1,Math.min(W,H)*0.5);
+    rg.addColorStop(0,`hsla(${auraHue},80%,50%,${sEnergy*0.12})`);
+    rg.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=rg; ctx.fillRect(0,0,W,H);
+  }
+
+  // Kick flash
+  if (kickDetected) bgFlash=1;
+  if (bgFlash>0){
+    ctx.fillStyle=`hsla(${auraHue},100%,70%,${bgFlash*0.12})`;
+    ctx.fillRect(0,0,W,H); bgFlash-=0.06;
+  }
+}
+
+// ─────────────────────────────────────────────
+// DRAW CHARACTER
+// ─────────────────────────────────────────────
+function drawChar() {
+  if (!img) return;
+
+  const drawCX = cx + charX;
+  const drawCY = cy + charY;
+  const { sx, sy } = getSquash();
+  const finalSX = sx * charPulse;
+  const finalSY = sy * charPulse;
+
+  // Ground shadow
+  const groundY = cy + charH * 0.48;
+  const jumpH   = Math.max(0, -charY);
+  const shadowA = Math.max(0, 0.35*(1 - jumpH/200));
+  const shadowW = charW*0.42*(1 - jumpH*0.003);
+  if (shadowW>0 && shadowA>0){
+    ctx.save();
+    ctx.globalAlpha = shadowA;
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.beginPath();
+    ctx.ellipse(drawCX+charX*0.1, groundY, Math.max(1,shadowW), Math.max(1,shadowW*0.22), 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.translate(drawCX, drawCY);
+  ctx.rotate(charRot * Math.PI/180);
+  ctx.scale(finalSX, finalSY);
+
+  // Aura glow (behind character) — drawn via shadow on a dummy rect
+  const glowStr = 20 + sEnergy*50 + sBass*30;
+  ctx.shadowColor = `hsla(${auraHue},100%,68%,0.7)`;
+  ctx.shadowBlur  = glowStr;
+
+  // Draw image centered
+  ctx.drawImage(img, -charW/2, -charH/2, charW, charH);
+  ctx.shadowBlur = 0;
+
+  // Extra bright glow on high energy
+  if (sEnergy > 0.4){
+    ctx.globalAlpha = sEnergy * 0.18;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.shadowColor = `hsl(${auraHue},100%,80%)`;
+    ctx.shadowBlur  = 40 + sEnergy*60;
+    ctx.drawImage(img, -charW/2, -charH/2, charW, charH);
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  ctx.restore();
+}
+
+// ─────────────────────────────────────────────
+// MAIN LOOP
+// ─────────────────────────────────────────────
+let running=false;
+
+function loop() {
+  requestAnimationFrame(loop);
+  t+=0.016;
+  analyze();
+  updatePhysics();
+
+  drawBackground();
+  updateDrawSparks();
+  drawChar();
+
+  // Kick sparks burst from character position
+  if (kickDetected && img) {
+    spawnSparks(cx+charX, cy+charY - charH*0.3, Math.floor(30+kickEnergy*40), 9+kickEnergy*12);
+  }
+}
+
+// ─────────────────────────────────────────────
+// STARTUP
+// ─────────────────────────────────────────────
+let imgReady=false, audioReady=false;
+
+function maybeStart() {
+  if (img && !imgReady) imgReady=true;
+  if (analyser && !audioReady) audioReady=true;
+  if (imgReady || audioReady) {
+    document.getElementById('splash').classList.add('fade');
+    setTimeout(()=>document.getElementById('splash').style.display='none',1100);
+    if (!running){ running=true; requestAnimationFrame(loop); }
+  }
+}
+
+// Start preview loop even without image/audio
+requestAnimationFrame(loop);
+
+// ─────────────────────────────────────────────
+// CONTROLS
+// ─────────────────────────────────────────────
+let hudOn=true;
+const volSlider=document.getElementById('vol');
+const volVal=document.getElementById('vol-val');
+volSlider.addEventListener('input',()=>{
+  const v=parseFloat(volSlider.value);
+  if(gainNode)gainNode.gain.value=v;
+  volVal.textContent=Math.round(v*100)+'%';
+});
+function setVolume(d){
+  const v=Math.min(2,Math.max(0,parseFloat(volSlider.value)+d));
+  volSlider.value=v; volSlider.dispatchEvent(new Event('input'));
+}
+
+window.addEventListener('keydown', e=>{
+  switch(e.key){
+    case 'f': case 'F': !document.fullscreenElement?canvas.requestFullscreen?.():document.exitFullscreen?.(); break;
+    case 'h': case 'H':
+      hudOn=!hudOn;
+      document.getElementById('hud').classList.toggle('hidden',!hudOn);
+      document.getElementById('ctrlbar').style.opacity=hudOn?null:'0';
+      break;
+    case 'ArrowUp':   e.preventDefault(); setVolume(+0.05); break;
+    case 'ArrowDown': e.preventDefault(); setVolume(-0.05); break;
+  }
+});
+
+canvas.addEventListener('click', e=>{
+  if (img) spawnSparks(e.clientX,e.clientY,60,11);
+});
+</script>
+</body>
+</html>

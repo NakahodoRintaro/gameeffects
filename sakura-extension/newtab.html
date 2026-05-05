@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>SAKURA VISUAL</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; }
+canvas { position: fixed; top: 0; left: 0; display: block; }
+
+#splash {
+  position: fixed; inset: 0; background: #03000a;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 26px; z-index: 99; transition: opacity 1s ease;
+}
+#splash.fade { opacity: 0; pointer-events: none; }
+.logo {
+  font: 200 88px/1 'Hiragino Mincho ProN','Yu Mincho',serif;
+  letter-spacing: 0.12em; color: #ffb7c5;
+  text-shadow: 0 0 50px rgba(255,140,175,0.3);
+}
+.tagline { font: 11px/1 monospace; letter-spacing: 0.4em; color: #3a1a28; text-transform: uppercase; }
+.btn-row { display: flex; gap: 10px; }
+.btn { padding: 12px 28px; border-radius: 2px; font: 600 11px/1 monospace; letter-spacing: 0.12em; cursor: pointer; border: none; text-transform: uppercase; transition: all 0.2s; }
+.btn-a { background: #ffb7c5; color: #1a0010; }
+.btn-a:hover { background: #ffd0dc; }
+.btn-b { background: transparent; color: #664455; border: 1px solid #442233; }
+.btn-b:hover { color: #ffb7c5; border-color: #884466; }
+.hints { font: 11px/2 monospace; color: #3a1a28; text-align: center; letter-spacing: 0.06em; }
+
+#modebar {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+  display: flex; gap: 6px; z-index: 50; transition: opacity 0.4s;
+}
+#modebar.hidden { opacity: 0; pointer-events: none; }
+.modebt {
+  padding: 6px 14px; border-radius: 2px; font: 600 10px/1 monospace;
+  letter-spacing: 0.12em; cursor: pointer; border: 1px solid rgba(255,255,255,0.1);
+  background: rgba(0,0,0,0.5); color: rgba(255,255,255,0.3);
+  transition: all 0.2s; text-transform: uppercase;
+}
+.modebt:hover { color: rgba(255,255,255,0.7); }
+.modebt.active { border-color: currentColor; color: #fff; }
+
+#vol-ctrl {
+  position: fixed; bottom: 56px; left: 20px;
+  display: flex; align-items: center; gap: 9px; z-index: 50;
+  opacity: 0.3; transition: opacity 0.2s;
+  font: 10px/1 monospace; color: rgba(255,255,255,0.5); letter-spacing: 0.1em;
+}
+#vol-ctrl:hover { opacity: 1; }
+#vol { -webkit-appearance:none; appearance:none; width:80px; height:2px; background:rgba(255,255,255,0.18); border-radius:2px; outline:none; cursor:pointer; }
+#vol::-webkit-slider-thumb { -webkit-appearance:none; width:11px; height:11px; border-radius:50%; background:#fff; cursor:pointer; }
+#vol::-moz-range-thumb { width:11px; height:11px; border-radius:50%; background:#fff; cursor:pointer; border:none; }
+#fileIn, #videoIn, #charFiles { display: none; }
+
+#vid-ctrl {
+  position: fixed; bottom: 56px; right: 20px;
+  display: flex; align-items: center; gap: 9px; z-index: 50;
+  opacity: 0.3; transition: opacity 0.2s;
+  font: 10px/1 monospace; color: rgba(255,255,255,0.5); letter-spacing: 0.1em;
+}
+#vid-ctrl:hover { opacity: 1; }
+#vid-opacity { -webkit-appearance:none; appearance:none; width:70px; height:2px; background:rgba(255,255,255,0.18); border-radius:2px; outline:none; cursor:pointer; }
+#vid-opacity::-webkit-slider-thumb { -webkit-appearance:none; width:11px; height:11px; border-radius:50%; background:#fff; cursor:pointer; }
+#vid-opacity::-moz-range-thumb { width:11px; height:11px; border-radius:50%; background:#fff; cursor:pointer; border:none; }
+#vid-toggle, #vid-load-btn {
+  padding: 3px 8px; border-radius: 2px; font: 600 10px/1 monospace;
+  letter-spacing: 0.08em; cursor: pointer; border: 1px solid rgba(255,255,255,0.2);
+  background: rgba(0,0,0,0.5); color: rgba(255,255,255,0.5); transition: all 0.2s;
+}
+#vid-toggle:hover, #vid-load-btn:hover { color: #fff; border-color: rgba(255,255,255,0.5); }
+
+#char-ctrl {
+  position: fixed; top: 14px; left: 14px; z-index: 100;
+  display: flex; flex-direction: column; gap: 5px;
+  opacity: 0.55; transition: opacity 0.2s;
+}
+#char-ctrl:hover { opacity: 1; }
+.char-add-btn {
+  padding: 5px 10px; border-radius: 2px;
+  font: 600 10px/1 monospace; letter-spacing: 0.08em;
+  cursor: pointer; border: 1px solid rgba(255,255,255,0.15);
+  background: rgba(0,0,0,0.55); color: rgba(255,255,255,0.45); transition: all 0.2s;
+}
+.char-add-btn:hover { color: #fff; border-color: rgba(255,255,255,0.4); }
+#char-thumbs { display: flex; flex-direction: column; gap: 3px; }
+.char-thumb {
+  width: 38px; height: 38px; object-fit: contain;
+  border: 1px solid rgba(255,255,255,0.12); border-radius: 2px;
+  cursor: pointer; opacity: 0.65; background: rgba(0,0,0,0.3); transition: opacity 0.15s;
+}
+.char-thumb:hover { opacity: 1; border-color: rgba(255,255,255,0.4); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="splash">
+  <div class="logo">幻</div>
+  <div class="tagline">Live Particle Visual System</div>
+  <div class="btn-row">
+    <button class="btn btn-a" id="btn-mic">▸ MIC INPUT</button>
+    <button class="btn btn-b" id="btn-audio-file">AUDIO FILE</button>
+    <button class="btn btn-b" id="btn-video-bg">VIDEO BG</button>
+  </div>
+  <div class="hints">
+    [1]桜 [2]炎 [3]雪 [4]電 [5]宙 &nbsp;|&nbsp; [F]フルスクリーン [H]HUD [↑↓]音量 [V]映像
+  </div>
+</div>
+
+<input type="file" id="fileIn" accept="audio/*">
+<input type="file" id="videoIn" accept="video/*">
+<input type="file" id="charFiles" multiple accept="image/*">
+<video id="bgvid" loop muted playsinline style="display:none"></video>
+
+<div id="char-ctrl">
+  <button class="char-add-btn" id="btn-char-add">＋キャラ</button>
+  <div id="char-thumbs"></div>
+</div>
+
+<div id="modebar">
+  <button class="modebt active" id="mb0">1 桜</button>
+  <button class="modebt"        id="mb1">2 炎</button>
+  <button class="modebt"        id="mb2">3 雪</button>
+  <button class="modebt"        id="mb3">4 電</button>
+  <button class="modebt"        id="mb4">5 宙</button>
+</div>
+
+<div id="vol-ctrl">
+  <span>VOL</span>
+  <input type="range" id="vol" min="0" max="2" step="0.01" value="1">
+  <span id="vol-val">100%</span>
+</div>
+
+<div id="vid-ctrl" style="display:none">
+  <span>BG</span>
+  <input type="range" id="vid-opacity" min="0.1" max="1" step="0.05" value="0.65">
+  <button id="vid-toggle">ON</button>
+  <button id="vid-load-btn">▶ 変更</button>
+</div>
+
+<script src="sakura.js"></script>
+</body>
+</html>

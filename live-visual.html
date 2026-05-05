@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>LIVE VISUAL</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
+canvas { position: fixed; top: 0; left: 0; display: block; }
+
+#splash {
+  position: fixed; inset: 0;
+  background: #000;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 28px; z-index: 99;
+  transition: opacity 0.9s ease;
+}
+#splash.fade { opacity: 0; pointer-events: none; }
+
+.logo {
+  font: 900 88px/1 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  letter-spacing: -4px;
+  background: linear-gradient(160deg, #fff 30%, #444);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.tagline {
+  font: 11px/1 'Helvetica Neue', monospace;
+  letter-spacing: 0.4em;
+  color: #444;
+  text-transform: uppercase;
+}
+.btn-row { display: flex; gap: 10px; }
+.btn {
+  padding: 13px 30px;
+  border-radius: 3px;
+  font: 700 12px/1 'Helvetica Neue', monospace;
+  letter-spacing: 0.12em;
+  cursor: pointer; border: none;
+  text-transform: uppercase;
+  transition: all 0.2s;
+}
+.btn-a { background: #fff; color: #000; }
+.btn-a:hover { background: #ccc; }
+.btn-b { background: transparent; color: #555; border: 1px solid #333; }
+.btn-b:hover { color: #fff; border-color: #666; }
+.hints {
+  font: 11px/2 'Helvetica Neue', monospace;
+  color: #333;
+  text-align: center;
+  letter-spacing: 0.08em;
+}
+
+#overlay {
+  position: fixed; top: 18px; left: 50%;
+  transform: translateX(-50%);
+  font: 700 11px/1 'Helvetica Neue', monospace;
+  letter-spacing: 0.35em;
+  color: rgba(255,255,255,0.5);
+  text-transform: uppercase;
+  pointer-events: none; z-index: 50;
+  transition: opacity 0.6s;
+}
+#overlay.dim { opacity: 0.2; }
+
+#hud {
+  position: fixed; bottom: 20px; right: 20px;
+  font: 10px/2.2 monospace;
+  color: rgba(255,255,255,0.25);
+  text-align: right;
+  pointer-events: none; z-index: 50;
+  transition: opacity 0.4s;
+}
+#hud.hidden { opacity: 0; }
+
+#fileIn { display: none; }
+
+#vol-ctrl {
+  position: fixed; bottom: 22px; left: 20px;
+  display: flex; align-items: center; gap: 9px;
+  z-index: 50; opacity: 0.3;
+  transition: opacity 0.2s;
+  font: 10px/1 monospace;
+  color: rgba(255,255,255,0.6);
+  letter-spacing: 0.12em;
+}
+#vol-ctrl:hover { opacity: 1; }
+#vol {
+  -webkit-appearance: none; appearance: none;
+  width: 88px; height: 2px;
+  background: rgba(255,255,255,0.18);
+  border-radius: 2px; outline: none; cursor: pointer;
+}
+#vol::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 13px; height: 13px; border-radius: 50%;
+  background: #fff; cursor: pointer;
+  box-shadow: 0 0 6px rgba(255,255,255,0.5);
+}
+#vol::-moz-range-thumb {
+  width: 13px; height: 13px; border-radius: 50%;
+  background: #fff; cursor: pointer; border: none;
+}
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+
+<div id="splash">
+  <div class="logo">LIVE</div>
+  <div class="tagline">Audio Reactive Visual System</div>
+  <div class="btn-row">
+    <button class="btn btn-a" onclick="startMic()">▸ MIC INPUT</button>
+    <button class="btn btn-b" onclick="document.getElementById('fileIn').click()">AUDIO FILE</button>
+  </div>
+  <div class="hints">
+    [1] COSMOS &nbsp; [2] FLUID &nbsp; [3] STORM<br>
+    [C] カラー変更 &nbsp; [F] フルスクリーン &nbsp; [H] HUD &nbsp; Click = ビート
+  </div>
+</div>
+<input type="file" id="fileIn" accept="audio/*">
+
+<div id="vol-ctrl">
+  <span>VOL</span>
+  <input type="range" id="vol" min="0" max="2" step="0.01" value="1">
+  <span id="vol-val">100%</span>
+</div>
+
+<div id="overlay">COSMOS</div>
+<div id="hud">
+  [1] COSMOS<br>[2] FLUID<br>[3] STORM<br>
+  ──────<br>
+  [C] COLOR<br>[F] FULL<br>[H] HUD<br>
+  [↑↓] VOLUME<br>
+  CLICK BEAT
+</div>
+
+<script>
+// ─────────────────────────────────────────────
+// CANVAS
+// ─────────────────────────────────────────────
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+let W, H, cx, cy;
+
+function resize() {
+  W = canvas.width  = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+  cx = W / 2; cy = H / 2;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ─────────────────────────────────────────────
+// AUDIO
+// ─────────────────────────────────────────────
+let audioCtx, analyser, gainNode;
+let freqData = new Uint8Array(1024);
+let timeData = new Uint8Array(1024);
+
+function initAudio(source, toDestination = false) {
+  gainNode = audioCtx.createGain();
+  gainNode.gain.value = parseFloat(document.getElementById('vol').value);
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 2048;
+  analyser.smoothingTimeConstant = 0.83;
+  source.connect(gainNode);
+  gainNode.connect(analyser);
+  if (toDestination) gainNode.connect(audioCtx.destination);
+  freqData = new Uint8Array(analyser.frequencyBinCount);
+  timeData = new Uint8Array(analyser.frequencyBinCount);
+}
+
+async function startMic() {
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    initAudio(audioCtx.createMediaStreamSource(stream));
+    boot();
+  } catch(e) {
+    alert('マイクアクセスを許可してください\n' + e.message);
+  }
+}
+
+document.getElementById('fileIn').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const buf = await audioCtx.decodeAudioData(await file.arrayBuffer());
+  const src = audioCtx.createBufferSource();
+  src.buffer = buf; src.loop = true;
+  initAudio(src, true);
+  src.start();
+  boot();
+});
+
+// ─────────────────────────────────────────────
+// ANALYSIS
+// ─────────────────────────────────────────────
+let bass=0, mid=0, high=0, energy=0, sBass=0, sEnergy=0;
+let beatDetected=false, beatCool=0, beatFlash=0;
+const energyBuf = new Array(40).fill(0);
+let hueRoll = 0;
+let peakEnergy = 0.01;
+
+// kick detection — derivative-based onset (works in four-on-the-floor)
+let kickRaw=0, prevKickRaw=0, kickOnset=0, kickEnergy=0;
+let kickDetected=false, kickCool=0, kickFlash=0;
+const kickOnsetHistory = new Array(60).fill(0);
+const kickRings = [];
+
+function avg(arr, a, b) {
+  let s = 0;
+  for (let i = a; i < b; i++) s += arr[i];
+  return s / ((b - a) * 255);
+}
+
+function analyze() {
+  if (!analyser) return;
+  analyser.getByteFrequencyData(freqData);
+  analyser.getByteTimeDomainData(timeData);
+
+  bass   = avg(freqData, 1, 6);
+  mid    = avg(freqData, 6, 70);
+  high   = avg(freqData, 70, 350);
+  energy = bass * 0.55 + mid * 0.3 + high * 0.15;
+
+  sBass   += (bass   - sBass)   * 0.18;
+  sEnergy += (energy - sEnergy) * 0.14;
+  peakEnergy = Math.max(peakEnergy * 0.999, energy);
+
+  energyBuf.push(energy); energyBuf.shift();
+  const avgE = energyBuf.reduce((a,b)=>a+b) / energyBuf.length;
+
+  beatDetected = false;
+  if (beatCool <= 0 && energy > avgE * 1.55 && energy > 0.12) {
+    beatDetected = true;
+    beatCool = 12;
+  }
+  if (beatCool > 0) beatCool--;
+  hueRoll += high * 1.5 + mid * 0.3;
+
+  // kick: positive-derivative onset — 四つ打ちでも各キックの鋭いアタックを検出
+  kickRaw    = avg(freqData, 2, 7);
+  kickEnergy = kickRaw;
+  kickOnset  = Math.max(0, kickRaw - prevKickRaw);
+  prevKickRaw = kickRaw;
+  kickOnsetHistory.push(kickOnset); kickOnsetHistory.shift();
+  const avgOnset = kickOnsetHistory.reduce((a,b)=>a+b) / kickOnsetHistory.length;
+  kickDetected = false;
+  if (kickCool <= 0 && kickOnset > Math.max(avgOnset * 2.2, 0.03) && kickRaw > 0.10) {
+    kickDetected = true;
+    kickCool = 8;
+  }
+  if (kickCool > 0) kickCool--;
+}
+
+// ─────────────────────────────────────────────
+// COLOR THEMES
+// ─────────────────────────────────────────────
+const THEMES = [
+  { name:'NEBULA',  h:240, r:80  },
+  { name:'INFERNO', h:10,  r:55  },
+  { name:'AURORA',  h:145, r:80  },
+  { name:'NEON',    h:285, r:65  },
+  { name:'SOLAR',   h:45,  r:60  },
+];
+let tIdx = 0;
+
+function H_(off=0) {
+  return (THEMES[tIdx].h + (hueRoll * 0.25 + off) % THEMES[tIdx].r + 3600) % 360;
+}
+const c_ = (h,s=100,l=65,a=1) => `hsla(${h|0},${s}%,${l}%,${a})`;
+
+// ─────────────────────────────────────────────
+// PARTICLES
+// ─────────────────────────────────────────────
+const POOL_SIZE = 900;
+const pool = Array.from({length:POOL_SIZE}, () => ({
+  active:false, x:0,y:0, vx:0,vy:0,
+  size:1, hue:0, life:1, decay:0.02,
+  trail:[]
+}));
+
+function spawn(x,y,vx,vy,sz,hue,life=60) {
+  for (const p of pool) {
+    if (p.active) continue;
+    p.active=true; p.x=x; p.y=y;
+    p.vx=vx; p.vy=vy; p.size=sz; p.hue=hue;
+    p.life=1; p.decay=1/life; p.trail.length=0;
+    return;
+  }
+}
+
+function burst(x,y,n,spd,hue) {
+  for (let i=0;i<n;i++) {
+    const a = Math.random()*Math.PI*2;
+    const s = (Math.random()*0.5+0.5)*spd;
+    spawn(x+(Math.random()-.5)*16, y+(Math.random()-.5)*16,
+          Math.cos(a)*s, Math.sin(a)*s,
+          Math.random()*2.5+0.5, hue+Math.random()*30-15,
+          35+Math.random()*80);
+  }
+}
+
+function updateParticles() {
+  for (const p of pool) {
+    if (!p.active) continue;
+    p.trail.push([p.x, p.y]);
+    if (p.trail.length > 7) p.trail.shift();
+    p.x += p.vx; p.y += p.vy;
+    p.vx *= 0.972; p.vy *= 0.972;
+    p.life -= p.decay;
+    if (p.life <= 0) p.active = false;
+  }
+}
+
+function drawParticles() {
+  for (const p of pool) {
+    if (!p.active) continue;
+    const s = p.size * p.life;
+    if (p.trail.length > 1) {
+      ctx.beginPath();
+      ctx.moveTo(p.trail[0][0], p.trail[0][1]);
+      for (let i=1;i<p.trail.length;i++) ctx.lineTo(p.trail[i][0],p.trail[i][1]);
+      ctx.lineTo(p.x,p.y);
+      ctx.strokeStyle = c_(p.hue,100,70,p.life*0.35);
+      ctx.lineWidth = s*0.5;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,Math.max(0.1,s),0,Math.PI*2);
+    ctx.fillStyle   = c_(p.hue,100,88,p.life);
+    ctx.shadowColor = c_(p.hue,100,70);
+    ctx.shadowBlur  = s*7;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+}
+
+// ─────────────────────────────────────────────
+// KICK SHOCKWAVE RINGS
+// ─────────────────────────────────────────────
+function spawnKickRings() {
+  const hue = H_();
+  // inner tight ring + outer wide ring
+  kickRings.push({ r:15, speed:11+kickEnergy*18, alpha:1.0, width:5, hue });
+  kickRings.push({ r:10, speed: 7+kickEnergy*12, alpha:0.6, width:2, hue: hue+25 });
+}
+
+function drawKickRings() {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = kickRings.length-1; i >= 0; i--) {
+    const rg = kickRings[i];
+    rg.r     += rg.speed;
+    rg.speed *= 0.94;
+    rg.alpha -= 0.022;
+    if (rg.alpha <= 0) { kickRings.splice(i, 1); continue; }
+    ctx.beginPath();
+    ctx.arc(cx, cy, rg.r, 0, Math.PI*2);
+    ctx.strokeStyle = c_(rg.hue, 100, 78, rg.alpha);
+    ctx.lineWidth   = rg.width * rg.alpha;
+    ctx.shadowColor = c_(rg.hue, 100, 70);
+    ctx.shadowBlur  = 18;
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+  ctx.restore();
+}
+
+// ─────────────────────────────────────────────
+// MODE 1 : COSMOS
+//   双方向周波数リング ＋ 軌道パーティクル
+// ─────────────────────────────────────────────
+function drawCosmos() {
+  ctx.fillStyle = `rgba(0,0,0,${0.10+(1-sEnergy)*0.07})`;
+  ctx.fillRect(0,0,W,H);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  const R = Math.min(W,H) * 0.19;
+  const segs = 200;
+
+  // outer ring
+  for (let pass=0; pass<2; pass++) {
+    ctx.beginPath();
+    for (let i=0;i<=segs;i++) {
+      const fi = Math.floor(i/segs * 90);
+      const v  = freqData[fi]/255;
+      const ang = (i/segs)*Math.PI*2 - Math.PI/2;
+      const r  = pass===0 ? R + v*R*1.0 : R*0.72 - v*R*0.4;
+      ctx.lineTo(cx+Math.cos(ang)*r, cy+Math.sin(ang)*r);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = c_(H_(pass*55),100,65, pass===0?0.75:0.4);
+    ctx.lineWidth   = pass===0 ? 1.5 : 1;
+    ctx.shadowColor = c_(H_(pass*55),100,65);
+    ctx.shadowBlur  = 14;
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+
+  // orbiting emitters
+  const orbits = 5;
+  for (let o=0; o<orbits; o++) {
+    const ang = t * (0.38+o*0.13) + (o/orbits)*Math.PI*2;
+    const r   = R * (1.2+o*0.28) * (1+sBass*0.6);
+    const ox  = cx+Math.cos(ang)*r;
+    const oy  = cy+Math.sin(ang)*r;
+
+    const n = Math.floor(sEnergy*5 + sBass*7);
+    for (let i=0;i<n;i++) {
+      const a=Math.random()*Math.PI*2, s=(Math.random()*0.5+0.3)*(sEnergy*4+0.8);
+      spawn(ox,oy, Math.cos(a)*s,Math.sin(a)*s, Math.random()*2+0.4, H_(o*22), 25+Math.random()*70);
+    }
+
+    ctx.beginPath();
+    ctx.arc(ox,oy, 3+sBass*6, 0,Math.PI*2);
+    ctx.fillStyle   = c_(H_(o*28),100,85);
+    ctx.shadowColor = c_(H_(o*28),100,80);
+    ctx.shadowBlur  = 22;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+
+  // particles
+  updateParticles();
+  drawParticles();
+  ctx.restore();
+
+  if (kickDetected) {
+    spawnKickRings();
+    burst(cx, cy, 80, 14+kickEnergy*28, H_());
+    kickFlash = 1;
+  }
+  drawKickRings();
+  if (kickFlash > 0) {
+    ctx.fillStyle = c_(H_(), 80, 75, kickFlash * 0.18);
+    ctx.fillRect(0, 0, W, H);
+    kickFlash -= 0.08;
+  }
+}
+
+// ─────────────────────────────────────────────
+// MODE 2 : FLUID
+//   波形レイヤー ＋ 縦グラデーションバー
+// ─────────────────────────────────────────────
+function drawFluid() {
+  ctx.fillStyle = `rgba(0,0,0,${0.07+(1-sEnergy)*0.07})`;
+  ctx.fillRect(0,0,W,H);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  const layers = 6;
+  for (let l=0; l<layers; l++) {
+    const yOff = (l-layers/2) * (H*0.10);
+    const amp  = H*0.055 * (1+sEnergy*3.5+sBass*2.5) * (1-l*0.08);
+
+    ctx.beginPath();
+    for (let i=0;i<=W;i+=3) {
+      const idx = Math.floor(i/W * timeData.length);
+      const v   = (timeData[idx]/128 - 1);
+      const y   = cy + yOff + v*amp + Math.sin(i*0.007+t*0.6+l*0.8)*sBass*45;
+      i===0 ? ctx.moveTo(i,y) : ctx.lineTo(i,y);
+    }
+    ctx.strokeStyle = c_(H_(l*28),90,65, 0.62-l*0.07);
+    ctx.lineWidth   = 2-l*0.18;
+    ctx.shadowColor = c_(H_(l*28),100,65);
+    ctx.shadowBlur  = 10+sBass*18;
+    ctx.stroke();
+  }
+
+  // vertical freq bars
+  const barN = 80;
+  for (let i=0; i<barN; i++) {
+    const v = freqData[i*3]/255;
+    if (v<0.04) continue;
+    const x = (i/barN)*W;
+    const bH = v*H*0.4;
+    const hue = H_(i*2.2);
+    const g = ctx.createLinearGradient(x, cy-bH, x, cy+bH);
+    g.addColorStop(0,   c_(hue,100,55,0));
+    g.addColorStop(0.5, c_(hue,100,68,v*0.45));
+    g.addColorStop(1,   c_(hue,100,55,0));
+    ctx.fillStyle = g;
+    ctx.fillRect(x, cy-bH, W/barN+1, bH*2);
+  }
+
+  ctx.shadowBlur=0;
+  ctx.restore();
+
+  if (kickDetected) { spawnKickRings(); burst(cx,cy,40,9,H_()); kickFlash=1; }
+  updateParticles(); drawParticles();
+  drawKickRings();
+  if (kickFlash>0) { ctx.fillStyle=c_(H_(),80,75,kickFlash*0.15); ctx.fillRect(0,0,W,H); kickFlash-=0.07; }
+}
+
+// ─────────────────────────────────────────────
+// MODE 3 : STORM
+//   渦巻きパーティクル ＋ 連結線
+// ─────────────────────────────────────────────
+const STORM = Array.from({length:320}, () => {
+  const a=Math.random()*Math.PI*2, r=Math.random()*300+50;
+  return { x:0,y:0, vx:0,vy:0, hue:0, sz:Math.random()*2+0.4, init:true, a, r };
+});
+
+function drawStorm() {
+  ctx.fillStyle = `rgba(0,0,0,${0.18+(1-sEnergy)*0.09})`;
+  ctx.fillRect(0,0,W,H);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  for (let i=0; i<STORM.length; i++) {
+    const p = STORM[i];
+    if (p.init) { p.x=cx+Math.cos(p.a)*p.r; p.y=cy+Math.sin(p.a)*p.r; p.vx=(Math.random()-.5)*1.5; p.vy=(Math.random()-.5)*1.5; p.hue=H_(i*0.4); p.init=false; }
+
+    const dx=p.x-cx, dy=p.y-cy, dist=Math.sqrt(dx*dx+dy*dy)||1;
+    const spd = 0.7+sEnergy*2.8;
+    p.vx += (-dy/dist*spd - dx*0.0015) + (Math.random()-.5)*sBass*2.5;
+    p.vy += ( dx/dist*spd - dy*0.0015) + (Math.random()-.5)*sBass*2.5;
+    p.vx *= 0.955; p.vy *= 0.955;
+    p.x += p.vx; p.y += p.vy;
+    p.hue = H_(i*0.45);
+    if (p.x<-50||p.x>W+50||p.y<-50||p.y>H+50) { p.x=cx; p.y=cy; }
+
+    // connection lines
+    const next = STORM[(i+1)%STORM.length];
+    const dd = Math.hypot(p.x-next.x, p.y-next.y);
+    if (dd < 85) {
+      ctx.beginPath();
+      ctx.moveTo(p.x,p.y); ctx.lineTo(next.x,next.y);
+      ctx.strokeStyle = c_(H_(i*0.3),100,65,(1-dd/85)*0.45);
+      ctx.lineWidth=0.5; ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(p.x,p.y, p.sz*(1+sBass*0.8), 0,Math.PI*2);
+    ctx.fillStyle   = c_(p.hue,100,80,0.85);
+    ctx.shadowColor = c_(p.hue,100,70);
+    ctx.shadowBlur  = p.sz*9*sEnergy;
+    ctx.fill();
+  }
+
+  // central vortex glow
+  ctx.shadowBlur=0;
+  const vR = 18+sBass*65;
+  const gr = ctx.createRadialGradient(cx,cy,0,cx,cy,vR);
+  gr.addColorStop(0, c_(H_(),100,90,0.9));
+  gr.addColorStop(1, c_(H_(),100,50,0));
+  ctx.beginPath(); ctx.arc(cx,cy,vR,0,Math.PI*2);
+  ctx.fillStyle=gr; ctx.fill();
+
+  ctx.restore();
+  if (kickDetected) { spawnKickRings(); kickFlash=1; }
+  drawKickRings();
+  if (kickFlash>0) { ctx.fillStyle=c_(H_(),80,75,kickFlash*0.20); ctx.fillRect(0,0,W,H); kickFlash-=0.07; }
+}
+
+// ─────────────────────────────────────────────
+// LOOP
+// ─────────────────────────────────────────────
+let mode=1, t=0, running=false;
+
+function loop() {
+  requestAnimationFrame(loop);
+  t += 0.016;
+  analyze();
+  if      (mode===1) drawCosmos();
+  else if (mode===2) drawFluid();
+  else if (mode===3) drawStorm();
+}
+
+function boot() {
+  const s = document.getElementById('splash');
+  s.classList.add('fade');
+  setTimeout(()=>s.style.display='none', 1000);
+  if (!running) { running=true; loop(); }
+}
+
+// ─────────────────────────────────────────────
+// CONTROLS
+// ─────────────────────────────────────────────
+const modeNames = ['','COSMOS','FLUID','STORM'];
+const OV = document.getElementById('overlay');
+let hudOn = true;
+
+function flash(txt) {
+  OV.textContent = txt;
+  OV.classList.remove('dim');
+  clearTimeout(OV._t);
+  OV._t = setTimeout(()=>OV.classList.add('dim'), 1600);
+}
+
+function setMode(m) { mode=m; flash(modeNames[m]); }
+
+window.addEventListener('keydown', e => {
+  switch(e.key) {
+    case '1': setMode(1); break;
+    case '2': setMode(2); break;
+    case '3': setMode(3); break;
+    case 'c': case 'C':
+      tIdx=(tIdx+1)%THEMES.length;
+      flash(THEMES[tIdx].name);
+      setTimeout(()=>flash(modeNames[mode]), 1800);
+      break;
+    case 'f': case 'F':
+      if (!document.fullscreenElement) canvas.requestFullscreen?.();
+      else document.exitFullscreen?.();
+      break;
+    case 'h': case 'H':
+      hudOn=!hudOn;
+      document.getElementById('hud').classList.toggle('hidden',!hudOn);
+      break;
+    case 'ArrowUp':   e.preventDefault(); setVolume(+0.05); break;
+    case 'ArrowDown': e.preventDefault(); setVolume(-0.05); break;
+  }
+});
+
+// volume slider
+const volSlider = document.getElementById('vol');
+const volVal    = document.getElementById('vol-val');
+volSlider.addEventListener('input', () => {
+  const v = parseFloat(volSlider.value);
+  if (gainNode) gainNode.gain.value = v;
+  volVal.textContent = Math.round(v * 100) + '%';
+});
+
+function setVolume(delta) {
+  const v = Math.min(2, Math.max(0, parseFloat(volSlider.value) + delta));
+  volSlider.value = v;
+  volSlider.dispatchEvent(new Event('input'));
+}
+
+canvas.addEventListener('click', e => {
+  burst(e.clientX, e.clientY, 90, 11+bass*20, H_());
+  beatFlash = 0.9;
+});
+</script>
+</body>
+</html>
